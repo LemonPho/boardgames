@@ -3,7 +3,11 @@ import type { Client, IFrame, StompSubscription } from "@stomp/stompjs";
 // Asks the server whether this connection is still alive. Subscribing to /app/ping gets one
 // "pong" reply on this same session (not via the broker). After a suspend the client can
 // still believe it's connected while the socket is dead, so only a round trip tells.
-export function pingOverSocket(client: Client, timeoutMs = 2000): Promise<boolean> {
+// 500 ms: a live socket answers in one round trip, so waiting longer only delays recovery
+// when it's dead; a slow answer just costs an unnecessary (harmless) reconnect.
+export const PING_TIMEOUT_MS = 500;
+
+export function pingOverSocket(client: Client, timeoutMs = PING_TIMEOUT_MS): Promise<boolean> {
   if (!client.connected) return Promise.resolve(false);
 
   return new Promise<boolean>((resolve) => {
@@ -47,7 +51,7 @@ export async function probeOrReconnect(client: Client): Promise<void> {
     client.forceDisconnect();
     return;
   }
-  const alive = await pingOverSocket(client, 2000);
+  const alive = await pingOverSocket(client, PING_TIMEOUT_MS);
   if (!alive && client.active) client.forceDisconnect();
 }
 

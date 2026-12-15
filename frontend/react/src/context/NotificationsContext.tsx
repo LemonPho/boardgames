@@ -1,13 +1,13 @@
 import { createContext, useContext, useState, useEffect, useRef } from "react";
-import { Client } from "@stomp/stompjs";
-import SockJS from "sockjs-client";
+import type { Client } from "@stomp/stompjs";
 import type { NotificationResponse, NotificationSocketMessage } from "../types/notifications";
 import { getNotifications } from "../api/notifications";
 import { useAlertsContext } from "./AlertsContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
 import { useUserContext } from "./UserContext";
 import { onAppResume } from "../util/appResume";
-import { handleStompError, probeOrReconnect } from "../util/socketPing";
+import { probeOrReconnect } from "../util/socketPing";
+import { createAppStompClient } from "../util/appStompClient";
 
 interface NotificationsContextType {
   notifications: NotificationResponse[];
@@ -60,32 +60,22 @@ export function NotificationsContextProvider({ children }: { children: React.Rea
 
     refresh();
 
-    const client = new Client({
-      webSocketFactory: () => new SockJS("/ws"),
-      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
-      // one from the first connect may have expired (e.g. after the phone slept).
-      beforeConnect: async () => {
-        const token = await getValidToken();
-        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-      },
-      onStompError: async (frame) => {
-        await handleStompError(client, frame, handleTokenRejected);
-      },
-      onConnect: () => {
-        client.subscribe(`/topic/notifications/${user.username}`, (message) => {
-          const incoming = JSON.parse(message.body) as NotificationSocketMessage;
-          if (incoming.event === "CREATED") {
-            addNotification(incoming.notification);
-          } else {
-            // READ: the notification was dismissed elsewhere (e.g. an invite
-            // accepted from the email link) — drop it from the open client.
-            removeNotification(incoming.id);
-          }
-        });
-        // Pushes sent while disconnected (e.g. an invite while the phone slept) are lost, so
-        // resync on every (re)connect.
-        refresh();
-      },
+    // Shared transport, fresh token per (re)connect, heartbeats, reconnect and error
+    // handling live in createAppStompClient; this only says what to do on connect.
+    const client = createAppStompClient({ getValidToken, handleTokenRejected }, () => {
+      client.subscribe(`/topic/notifications/${user.username}`, (message) => {
+        const incoming = JSON.parse(message.body) as NotificationSocketMessage;
+        if (incoming.event === "CREATED") {
+          addNotification(incoming.notification);
+        } else {
+          // READ: the notification was dismissed elsewhere (e.g. an invite
+          // accepted from the email link) — drop it from the open client.
+          removeNotification(incoming.id);
+        }
+      });
+      // Pushes sent while disconnected (e.g. an invite while the phone slept) are lost, so
+      // resync on every (re)connect.
+      refresh();
     });
 
     client.activate();
