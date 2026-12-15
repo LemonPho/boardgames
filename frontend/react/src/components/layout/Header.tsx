@@ -22,7 +22,9 @@ export default function Header() {
   }
 
   return(
-    <header className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
+    // Top inset clears the notch/status bar in the installed app; it's 0 in a
+    // normal browser tab, so the padding there stays py-3.
+    <header className="bg-white border-b border-gray-200 px-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 flex items-center justify-between">
       <Link to={"/"} className="font-semibold text-gray-800 text-lg"><Home></Home></Link>
 
       <div className="flex items-center gap-2">

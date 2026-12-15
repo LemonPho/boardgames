@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The manifest link is injected at build time by vite-plugin-pwa. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#171717" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Boardgames" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <!-- viewport-fit=cover lets the layout pad itself with env(safe-area-inset-*)
+         around the notch and home bar instead of the browser letterboxing it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Boardgames</title>
   </head>
   <body>
