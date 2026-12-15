@@ -1,6 +1,6 @@
 import axios from "axios";
 import { getCsrfCookie } from "../util/api";
-import { refresh } from "./auth";
+import { isLoggingOut, tokenManager } from "../auth/tokenManager";
 
 export const api = axios.create({
   baseURL: "/api"
@@ -12,9 +12,9 @@ export const auth = axios.create({
 
 export const ACCESS_TOKEN = "access_token";
 
-function buildConfig(config: any, getToken: () => string | null) {
+function buildConfig(config: any) {
   const csrfToken = getCsrfCookie();
-  const accessToken = getToken();
+  const accessToken = tokenManager.get();
 
   if (csrfToken) config.headers["X-XSRF-TOKEN"] = csrfToken;
   if (accessToken) config.headers.Authorization = "Bearer " + accessToken;
@@ -22,41 +22,26 @@ function buildConfig(config: any, getToken: () => string | null) {
   return config;
 }
 
-let isRefreshing = false
-// While an intentional logout is in progress, a 401 is expected — don't try to
-// refresh or re-trigger logout (which caused a spurious "please log in" error).
-let isLoggingOut = false
-let failedQueue: Array<{
-  resolve: (token: string) => void
-  reject: (error: unknown) => void
-}> = []
-
+// Kept for existing imports; the token manager owns the flag so it can also skip the
+// session-expired reaction while an intentional logout is in progress.
 export const setLoggingOut = (value: boolean) => {
-  isLoggingOut = value
+  tokenManager.setLoggingOut(value)
 }
 
-const processQueue = (error: unknown, token: string | null) => {
-  failedQueue.forEach(promise => {
-    if (error) {
-      promise.reject(error)
-    } else {
-      promise.resolve(token!)
-    }
-  })
-  failedQueue = []
-}
+// React StrictMode runs mount effects twice in dev; registering twice would attach the
+// headers twice and run the 401 handling twice per response.
+let interceptorsRegistered = false
 
-export const setupInterceptors = (
-  getToken: () => string | null,
-  setToken: (token: string | null) => void,
-  logout: () => void
-) => {
+export const setupInterceptors = () => {
+  if (interceptorsRegistered) return
+  interceptorsRegistered = true
+
   auth.interceptors.request.use((config) => {
-    return buildConfig(config, getToken);
+    return buildConfig(config);
   });
 
   api.interceptors.request.use((config) => {
-    return buildConfig(config, getToken);
+    return buildConfig(config);
   });
 
   api.interceptors.response.use(
@@ -69,37 +54,20 @@ export const setupInterceptors = (
       // to begin with (an anonymous request — nothing to refresh, no logout).
       const attemptRefresh =
         error.response?.status === 401 &&
+        originalRequest &&
         !originalRequest._retry &&
-        !isLoggingOut &&
-        getToken() !== null;
+        !isLoggingOut() &&
+        tokenManager.get() !== null;
 
       if (attemptRefresh) {
-        if (isRefreshing) {
-          return new Promise((resolve, reject) => {
-            failedQueue.push({ resolve, reject })
-          }).then(token => {
-            originalRequest.headers.Authorization = `Bearer ${token}`
-            return api(originalRequest)
-          })
-        }
-
         originalRequest._retry = true
-        isRefreshing = true
 
-        try {
-          const response = await refresh();
-          const newToken = response.accessToken;
-          setToken(newToken)
-          processQueue(null, newToken)
+        // Concurrent 401s share one refresh inside the token manager. A failed refresh
+        // has already cleared the token and notified the session-expired listeners.
+        const newToken = await tokenManager.handleRejected()
+        if (newToken) {
           originalRequest.headers.Authorization = `Bearer ${newToken}`
           return api(originalRequest)
-        } catch (refreshError) {
-          processQueue(refreshError, null)
-          setToken(null)
-          logout()
-          return Promise.reject(refreshError)
-        } finally {
-          isRefreshing = false
         }
       }
 
