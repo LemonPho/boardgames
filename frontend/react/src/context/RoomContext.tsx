@@ -5,9 +5,10 @@ import SockJS from "sockjs-client";
 import type { RoomResponse, RoomUserResponse } from "../types/rooms";
 import { getRoom } from "../api/rooms";
 import { useAlertsContext } from "./AlertsContext";
-import { useUserContext } from "./UserContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
+import { useUserContext } from "./UserContext";
 import { createUpdateWaiter } from "../util/expectUpdate";
+import { handleStompError } from "../util/socketPing";
 
 interface RoomContextType {
   room: RoomResponse | null;
@@ -27,17 +28,13 @@ const RoomContext = createContext<RoomContextType | null>(null);
 export function RoomContextProvider({ children }: { children: React.ReactNode }) {
   const { user } = useUserContext();
   const { setErrorMessage } = useAlertsContext();
-  const { accessToken } = useAuthenticationContext();
+  const { getValidToken, handleTokenRejected } = useAuthenticationContext();
   const { name } = useParams();
 
   const [room, setRoom] = useState<RoomResponse | null>(null);
   const [currentPlayer, setCurrentPlayer] = useState<RoomUserResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const stompClientRef = useRef<Client | null>(null);
-  // Latest token, read on every (re)connect — the access token is short-lived, so a
-  // reconnect with the token captured at first connect would be rejected.
-  const tokenRef = useRef(accessToken);
-  tokenRef.current = accessToken;
   // One waiter per provider: every room push satisfies all pending expectations.
   const waiter = useRef(createUpdateWaiter());
 
@@ -69,8 +66,14 @@ export function RoomContextProvider({ children }: { children: React.ReactNode })
   const connectWebSocket = (roomName: string) => {
     const client = new Client({
       webSocketFactory: () => new SockJS("/ws"),
-      beforeConnect: () => {
-        client.connectHeaders = { Authorization: `Bearer ${tokenRef.current}` };
+      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
+      // one from the first connect may have expired (e.g. after the phone slept).
+      beforeConnect: async () => {
+        const token = await getValidToken();
+        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      },
+      onStompError: async (frame) => {
+        await handleStompError(client, frame, handleTokenRejected);
       },
       onConnect: () => {
         client.subscribe(`/topic/rooms/${roomName}`, (message) => {

@@ -1,9 +1,10 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { csrf, googleLogin, googleRegister, login, logout, refresh, register } from "../api/auth";
 import type { AuthResponse, GoogleAuthResponse, LoginRequest, RegisterRequest } from "../types/auth";
 import { useAlertsContext } from "./AlertsContext";
 import type { GoogleRegisterErrors, LoginErrors, RegisterErrors } from "../types/components-types/auth";
 import { setupInterceptors, setLoggingOut } from "../api/axiosSetup";
+import { tokenManager } from "../auth/tokenManager";
 
 interface AuthenticationContextType {
   accessToken: string | null,
@@ -19,8 +20,23 @@ interface AuthenticationContextType {
   csrfInit: () => Promise<void>,
 
   deleteAccessToken: () => void,
-  restoreSession: () => Promise<void>
+  restoreSession: () => Promise<void>,
+
+  // For code that needs a token right now (e.g. a socket's CONNECT): one that's valid for a
+  // little longer, renewed first if needed. null when signed out.
+  getValidToken: () => Promise<string | null>,
+  // The server rejected the token (e.g. a socket CONNECT error): renew it now. null means
+  // the session is over (the user is logged out).
+  handleTokenRejected: () => Promise<string | null>
 }
+
+// The public auth API for React code: everything goes through this context, and the token
+// manager stays an implementation detail (only this file and the non-React axios setup use
+// it). Defined at module level so their identity never changes: the socket contexts list
+// them as effect dependencies without ever rebuilding their sockets. They always ask the
+// token manager at call time, so they can't hand out a stale token.
+const getValidToken = (): Promise<string | null> => tokenManager.getValid();
+const handleTokenRejected = (): Promise<string | null> => tokenManager.handleRejected();
 
 export const AuthenticationContext = createContext<AuthenticationContextType | null>(null);
 
@@ -29,8 +45,9 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
 
   const [loading, setLoading] = useState(true);
 
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const tokenRef = useRef(accessToken);
+  // A React mirror of the token manager, which owns the token so non-React code (axios,
+  // STOMP) can read and refresh it. Kept in sync by the subscription below.
+  const [accessToken, setAccessToken] = useState<string | null>(() => tokenManager.get());
 
   const registerUser = async (request: RegisterRequest, setErrors: (errors: RegisterErrors | null) => void): Promise<any> => {
     const response = await register(request, setErrors, setErrorMessage);
@@ -40,7 +57,7 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
   const loginUser = async (request: LoginRequest, setErrors: (errors: LoginErrors | null) => void): Promise<AuthResponse> => {
     const response = await login(request, setErrors, setErrorMessage);
     if (response?.accessToken) {
-      setAccessToken(response.accessToken);
+      tokenManager.set(response.accessToken);
     }
 
     return response;
@@ -51,7 +68,7 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
   const loginWithGoogle = async (credential: string): Promise<GoogleAuthResponse> => {
     const response = await googleLogin(credential, setErrorMessage);
     if (response?.accessToken) {
-      setAccessToken(response.accessToken);
+      tokenManager.set(response.accessToken);
     }
 
     return response;
@@ -65,7 +82,7 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
   ): Promise<AuthResponse> => {
     const response = await googleRegister(registrationToken, username, setErrors, setErrorMessage);
     if (response?.accessToken) {
-      setAccessToken(response.accessToken);
+      tokenManager.set(response.accessToken);
     }
 
     return response;
@@ -91,7 +108,7 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
     try {
       const response = await refresh();
       if (response) {
-        setAccessToken(response.accessToken);
+        tokenManager.set(response.accessToken);
       }
     } finally {
       setLoading(false);
@@ -99,20 +116,24 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
   }
 
   const deleteAccessToken = (): void => {
-    setAccessToken(null);
+    tokenManager.set(null);
   }
 
+  // Declared before the mount effect below, so it's subscribed before restoreSession can
+  // set a token.
+  useEffect(() => tokenManager.subscribe(setAccessToken), []);
+
   useEffect(() => {
-    tokenRef.current = accessToken;
-  }, [accessToken]);
+    // A failed refresh has already cleared the token, which drives UserContext to clear the
+    // user. Also end the server-side session (best effort), as the old interceptor's logout did.
+    return tokenManager.onSessionExpired(() => {
+      void logout();
+    });
+  }, []);
 
   useEffect(() => {
     const fetchData = async (): Promise<void> => {
-      setupInterceptors(
-        () => tokenRef.current,
-        setAccessToken,
-        logoutUser
-      );
+      setupInterceptors();
 
       await csrfInit();
       await restoreSession();
@@ -125,7 +146,7 @@ export function AuthenticationContextProvider({ children }: { children: React.Re
 
   return (
     <AuthenticationContext.Provider
-      value={{ accessToken, registerUser, loginUser, loginWithGoogle, registerWithGoogle, logoutUser, csrfInit, deleteAccessToken, restoreSession }}
+      value={{ accessToken, registerUser, loginUser, loginWithGoogle, registerWithGoogle, logoutUser, csrfInit, deleteAccessToken, restoreSession, getValidToken, handleTokenRejected }}
     >
       {children}
     </AuthenticationContext.Provider>

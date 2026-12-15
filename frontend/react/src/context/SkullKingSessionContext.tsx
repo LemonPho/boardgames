@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { Client } from "@stomp/stompjs";
 import SockJS from "sockjs-client";
 import { useRoomContext } from "./RoomContext";
-import { useAuthenticationContext } from "./AuthenticationContext";
 import { useAlertsContext } from "./AlertsContext";
+import { useAuthenticationContext } from "./AuthenticationContext";
 import { getSkullKingState } from "../api/skullKing";
 import type { SkullKingState, TeamBonus, VersionConflict } from "../types/skull-king";
+import { handleStompError } from "../util/socketPing";
 
 interface SkullKingSessionContextType {
   state: SkullKingState | null;
@@ -23,20 +24,11 @@ const SkullKingContext = createContext<SkullKingSessionContextType | null>(null)
 
 export function SkullKingContextProvider({ children }: { children: React.ReactNode }) {
   const { room, currentPlayer } = useRoomContext();
-  const { accessToken } = useAuthenticationContext();
   const { setErrorMessage } = useAlertsContext();
+  const { getValidToken, handleTokenRejected } = useAuthenticationContext();
 
   const [state, setState] = useState<SkullKingState | null>(null);
   const [loading, setLoading] = useState(true);
-  // Latest token, read on every (re)connect: the access token is short-lived, so a
-  // reconnect with the token captured at first connect would be rejected. Reading it
-  // through a ref also keeps a token refresh from tearing the socket down (and losing
-  // the pushes sent during the gap).
-  // (Updated in an effect rather than during render; reconnects always happen later.)
-  const tokenRef = useRef(accessToken);
-  useEffect(() => {
-    tokenRef.current = accessToken;
-  }, [accessToken]);
 
   const roomName = room?.name;
   const role = currentPlayer?.role;
@@ -130,8 +122,15 @@ export function SkullKingContextProvider({ children }: { children: React.ReactNo
 
     const client = new Client({
       webSocketFactory: () => new SockJS("/ws"),
-      beforeConnect: () => {
-        client.connectHeaders = { Authorization: `Bearer ${tokenRef.current}` };
+      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
+      // one from the first connect may have expired (e.g. after the phone slept). Reading it
+      // here, not from React state, also keeps a token refresh from tearing the socket down.
+      beforeConnect: async () => {
+        const token = await getValidToken();
+        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      },
+      onStompError: async (frame) => {
+        await handleStompError(client, frame, handleTokenRejected);
       },
       onConnect: () => {
         client.subscribe(topic, (message) => {
@@ -149,8 +148,7 @@ export function SkullKingContextProvider({ children }: { children: React.ReactNo
     return () => {
       client.deactivate();
     };
-  // accessToken is deliberately absent: tokenRef supplies a fresh one on each reconnect.
-  }, [roomName, role, teamId]);
+  }, [roomName, role, teamId, getValidToken, handleTokenRejected]);
 
   return (
     <SkullKingContext.Provider value={{ state, loading, refreshState, applyServerValue }}>

@@ -4,8 +4,9 @@ import SockJS from "sockjs-client";
 import type { NotificationResponse, NotificationSocketMessage } from "../types/notifications";
 import { getNotifications } from "../api/notifications";
 import { useAlertsContext } from "./AlertsContext";
-import { useUserContext } from "./UserContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
+import { useUserContext } from "./UserContext";
+import { handleStompError } from "../util/socketPing";
 
 interface NotificationsContextType {
   notifications: NotificationResponse[];
@@ -18,8 +19,8 @@ const NotificationsContext = createContext<NotificationsContextType | null>(null
 
 export function NotificationsContextProvider({ children }: { children: React.ReactNode }) {
   const { user } = useUserContext();
-  const { accessToken } = useAuthenticationContext();
   const { setErrorMessage } = useAlertsContext();
+  const { getValidToken, handleTokenRejected } = useAuthenticationContext();
 
   const [notifications, setNotifications] = useState<NotificationResponse[]>([]);
   const stompClientRef = useRef<Client | null>(null);
@@ -46,9 +47,10 @@ export function NotificationsContextProvider({ children }: { children: React.Rea
   };
 
   // Seed the list and open the live subscription once we have an authenticated
-  // user. Re-runs if the user or token changes (login/logout).
+  // user. Re-runs only when the user changes (login/logout): the token is fetched on each
+  // (re)connect, so a token refresh no longer tears the socket down.
   useEffect(() => {
-    if (!user || !accessToken) {
+    if (!user) {
       setNotifications([]);
       stompClientRef.current?.deactivate();
       stompClientRef.current = null;
@@ -59,8 +61,14 @@ export function NotificationsContextProvider({ children }: { children: React.Rea
 
     const client = new Client({
       webSocketFactory: () => new SockJS("/ws"),
-      connectHeaders: {
-        Authorization: `Bearer ${accessToken}`,
+      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
+      // one from the first connect may have expired (e.g. after the phone slept).
+      beforeConnect: async () => {
+        const token = await getValidToken();
+        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      },
+      onStompError: async (frame) => {
+        await handleStompError(client, frame, handleTokenRejected);
       },
       onConnect: () => {
         client.subscribe(`/topic/notifications/${user.username}`, (message) => {
@@ -83,7 +91,7 @@ export function NotificationsContextProvider({ children }: { children: React.Rea
       stompClientRef.current?.deactivate();
       stompClientRef.current = null;
     };
-  }, [user?.username, accessToken]);
+  }, [user?.username, getValidToken, handleTokenRejected]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
