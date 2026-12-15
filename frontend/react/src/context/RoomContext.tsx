@@ -1,7 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
-import { Client } from "@stomp/stompjs";
-import SockJS from "sockjs-client";
+import type { Client } from "@stomp/stompjs";
 import type { RoomResponse, RoomUserResponse } from "../types/rooms";
 import { getRoom } from "../api/rooms";
 import { useAlertsContext } from "./AlertsContext";
@@ -9,7 +8,8 @@ import { useAuthenticationContext } from "./AuthenticationContext";
 import { useUserContext } from "./UserContext";
 import { createUpdateWaiter } from "../util/expectUpdate";
 import { onAppResume } from "../util/appResume";
-import { handleStompError, probeOrReconnect } from "../util/socketPing";
+import { probeOrReconnect } from "../util/socketPing";
+import { createAppStompClient } from "../util/appStompClient";
 
 interface RoomContextType {
   room: RoomResponse | null;
@@ -67,29 +67,16 @@ export function RoomContextProvider({ children }: { children: React.ReactNode })
   };
 
   const connectWebSocket = (roomName: string) => {
-    const client = new Client({
-      webSocketFactory: () => new SockJS("/ws"),
-      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
-      // one from the first connect may have expired (e.g. after the phone slept).
-      beforeConnect: async () => {
-        const token = await getValidToken();
-        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-      },
-      onStompError: async (frame) => {
-        await handleStompError(client, frame, handleTokenRejected);
-      },
-      onConnect: () => {
-        client.subscribe(`/topic/rooms/${roomName}`, (message) => {
-          const updatedRoom = JSON.parse(message.body) as RoomResponse;
-          handleRoomUpdate(updatedRoom);
-          waiter.current.notify();
-        });
-        // Pushes sent while disconnected are lost, so resync on every (re)connect.
-        refreshRoom();
-      },
-      onDisconnect: () => {
-        console.log("WebSocket disconnected");
-      }
+    // Shared transport, fresh token per (re)connect, heartbeats, reconnect and error
+    // handling live in createAppStompClient; this only says what to do on connect.
+    const client = createAppStompClient({ getValidToken, handleTokenRejected }, () => {
+      client.subscribe(`/topic/rooms/${roomName}`, (message) => {
+        const updatedRoom = JSON.parse(message.body) as RoomResponse;
+        handleRoomUpdate(updatedRoom);
+        waiter.current.notify();
+      });
+      // Pushes sent while disconnected are lost, so resync on every (re)connect.
+      refreshRoom();
     });
 
     client.activate();

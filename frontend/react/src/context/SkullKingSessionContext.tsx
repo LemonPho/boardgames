@@ -1,13 +1,12 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { Client } from "@stomp/stompjs";
-import SockJS from "sockjs-client";
 import { useRoomContext } from "./RoomContext";
 import { useAlertsContext } from "./AlertsContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
 import { getSkullKingState } from "../api/skullKing";
 import type { SkullKingState, TeamBonus, VersionConflict } from "../types/skull-king";
 import { onAppResume } from "../util/appResume";
-import { handleStompError, probeOrReconnect } from "../util/socketPing";
+import { probeOrReconnect } from "../util/socketPing";
+import { createAppStompClient } from "../util/appStompClient";
 
 interface SkullKingSessionContextType {
   state: SkullKingState | null;
@@ -121,27 +120,16 @@ export function SkullKingContextProvider({ children }: { children: React.ReactNo
       ? `/topic/sessions/${roomName}/admin`
       : `/topic/sessions/${roomName}/teams/${teamId}`;
 
-    const client = new Client({
-      webSocketFactory: () => new SockJS("/ws"),
-      // Fetch a valid token on every (re)connect: the access token is short-lived, so the
-      // one from the first connect may have expired (e.g. after the phone slept). Reading it
-      // here, not from React state, also keeps a token refresh from tearing the socket down.
-      beforeConnect: async () => {
-        const token = await getValidToken();
-        client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-      },
-      onStompError: async (frame) => {
-        await handleStompError(client, frame, handleTokenRejected);
-      },
-      onConnect: () => {
-        client.subscribe(topic, (message) => {
-          setState(JSON.parse(message.body) as SkullKingState);
-        });
-        // Pushes sent while disconnected are lost, so resync on every (re)connect. Same as
-        // refreshState(), inlined so this closure reads the effect's own roomName and the
-        // effect doesn't depend on a function that's recreated every render.
-        getSkullKingState(roomName, () => {}).then(setState).catch(() => {});
-      }
+    // Shared transport, fresh token per (re)connect, heartbeats, reconnect and error
+    // handling live in createAppStompClient; this only says what to do on connect.
+    const client = createAppStompClient({ getValidToken, handleTokenRejected }, () => {
+      client.subscribe(topic, (message) => {
+        setState(JSON.parse(message.body) as SkullKingState);
+      });
+      // Pushes sent while disconnected are lost, so resync on every (re)connect. Same as
+      // refreshState(), inlined so this closure reads the effect's own roomName and the
+      // effect doesn't depend on a function that's recreated every render.
+      getSkullKingState(roomName, () => {}).then(setState).catch(() => {});
     });
 
     client.activate();
