@@ -129,6 +129,10 @@ export function SkullKingContextProvider({ children }: { children: React.ReactNo
         const token = await getValidToken();
         client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
       },
+      // Heartbeats both ways, so a connection that died silently is detected and replaced.
+      heartbeatIncoming: 10000,
+      heartbeatOutgoing: 10000,
+      reconnectDelay: 2000,
       onStompError: async (frame) => {
         await handleStompError(client, frame, handleTokenRejected);
       },
