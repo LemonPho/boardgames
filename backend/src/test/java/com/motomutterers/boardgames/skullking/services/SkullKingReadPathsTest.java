@@ -4,6 +4,8 @@ import com.motomutterers.boardgames.exceptions.BadActionException;
 import com.motomutterers.boardgames.rooms.model.Room.RoomUser;
 import com.motomutterers.boardgames.rooms.model.Room.RoomUserRoles;
 import com.motomutterers.boardgames.sessions.models.session.Session;
+import com.motomutterers.boardgames.sessions.models.session.SessionStatus;
+import com.motomutterers.boardgames.skullking.dto.ScoreboardResponse;
 import com.motomutterers.boardgames.sessions.models.sessionevent.SessionEvent;
 import com.motomutterers.boardgames.skullking.dto.RoundHistoryResponse;
 import com.motomutterers.boardgames.skullking.dto.RoundHistoryTeamResponse;
@@ -167,5 +169,43 @@ public class SkullKingReadPathsTest extends SkullKingTestSupport {
         service.getState("room", authentication);
 
         verify(stateBuilder).buildState(session, roomUser, false);
+    }
+
+    // --- getScoreboard ---
+
+    private Session scoreboardSession(User user, Authentication authentication, SessionStatus status, Team... teams) {
+        Session session = session(false, teams);
+        session.setStatus(status);
+        when(userService.getAuthenticatedUser(authentication)).thenReturn(user);
+        when(roomsUtilityService.getRoomByName("room")).thenReturn(session.getRoom());
+        when(sessionUtilitysService.getOrThrowSessionByRoomAnyStatus(session.getRoom())).thenReturn(session);
+        return session;
+    }
+
+    @Test
+    void getScoreboard_completedSession_visibleToNonMember() {
+        User outsider = user();
+        Authentication authentication = auth();
+        Team a = team(LocalDateTime.now().minusMinutes(2));
+        Team b = team(LocalDateTime.now().minusMinutes(1));
+        scoreboardSession(outsider, authentication, SessionStatus.COMPLETED, a, b);
+
+        ScoreboardResponse response = service.getScoreboard("room", authentication);
+
+        assertEquals(2, response.getTeams().size());
+        // Finished games are public to signed-in users: no membership lookup at all.
+        verify(roomsUtilityService, never()).getOrThrowRoomUserByUserAndRoom(any(), any());
+    }
+
+    @Test
+    void getScoreboard_inProgressSession_requiresMembership() {
+        User outsider = user();
+        Authentication authentication = auth();
+        Team a = team(LocalDateTime.now().minusMinutes(2));
+        Session session = scoreboardSession(outsider, authentication, SessionStatus.IN_PROGRESS, a);
+        when(roomsUtilityService.getOrThrowRoomUserByUserAndRoom(outsider, session.getRoom()))
+            .thenThrow(new BadActionException("You are not in this room"));
+
+        assertThrows(BadActionException.class, () -> service.getScoreboard("room", authentication));
     }
 }

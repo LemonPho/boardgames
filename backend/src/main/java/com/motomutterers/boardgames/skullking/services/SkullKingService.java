@@ -166,12 +166,17 @@ public class SkullKingService {
 
     // Final standings for a room's session (works for completed sessions, unlike
     // getState which only resolves IN_PROGRESS). Backs the final scoreboard page.
+    // Once the session is COMPLETED, the results are viewable by any signed-in user (e.g.
+    // from someone's profile match history); while it's still being played, only the
+    // room's members may see the standings. The endpoint itself stays authenticated.
     @Transactional
     public ScoreboardResponse getScoreboard(String roomName, Authentication authentication){
         User user = userService.getAuthenticatedUser(authentication);
         Room room = roomsUtilityService.getRoomByName(roomName);
-        roomsUtilityService.getOrThrowRoomUserByUserAndRoom(user, room);
         Session session = sessionUtilitysService.getOrThrowSessionByRoomAnyStatus(room);
+        if(!session.getStatus().equals(SessionStatus.COMPLETED)){
+            roomsUtilityService.getOrThrowRoomUserByUserAndRoom(user, room);
+        }
 
         List<Team> ranked = session.getTeams().stream()
             .sorted(Comparator.comparingLong(Team::getFinalScore).reversed())
