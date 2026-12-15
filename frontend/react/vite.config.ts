@@ -25,7 +25,7 @@ export default defineConfig({
         // LayoutPage's bg-gray-50, which is what the splash screen shows.
         background_color: '#f9fafb',
         // The dark primary buttons (neutral-900).
-        theme_color: '#171717',
+        theme_color: '#ffffff',
         icons: [
           { src: '/pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/pwa-512.png', sizes: '512x512', type: 'image/png' },

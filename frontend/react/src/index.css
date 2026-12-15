@@ -9,3 +9,12 @@
 :root {
   color-scheme: light;
 }
+
+/* What shows outside the page in the installed iPhone app (status bar / home-bar areas
+   and overscroll bounce): white, matching the header and footer at the page's edges,
+   instead of the default black canvas. Must agree with theme-color in index.html and
+   theme_color in the PWA manifest (vite.config.ts). */
+html,
+body {
+  background-color: #ffffff;
+}
