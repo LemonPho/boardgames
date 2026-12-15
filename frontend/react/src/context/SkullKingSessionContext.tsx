@@ -6,7 +6,8 @@ import { useAlertsContext } from "./AlertsContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
 import { getSkullKingState } from "../api/skullKing";
 import type { SkullKingState, TeamBonus, VersionConflict } from "../types/skull-king";
-import { handleStompError } from "../util/socketPing";
+import { onAppResume } from "../util/appResume";
+import { handleStompError, probeOrReconnect } from "../util/socketPing";
 
 interface SkullKingSessionContextType {
   state: SkullKingState | null;
@@ -144,8 +145,10 @@ export function SkullKingContextProvider({ children }: { children: React.ReactNo
     });
 
     client.activate();
+    const stopResume = onAppResume(() => { void probeOrReconnect(client); });
 
     return () => {
+      stopResume();
       client.deactivate();
     };
   }, [roomName, role, teamId, getValidToken, handleTokenRejected]);

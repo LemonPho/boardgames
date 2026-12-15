@@ -6,7 +6,8 @@ import { getNotifications } from "../api/notifications";
 import { useAlertsContext } from "./AlertsContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
 import { useUserContext } from "./UserContext";
-import { handleStompError } from "../util/socketPing";
+import { onAppResume } from "../util/appResume";
+import { handleStompError, probeOrReconnect } from "../util/socketPing";
 
 interface NotificationsContextType {
   notifications: NotificationResponse[];
@@ -81,13 +82,18 @@ export function NotificationsContextProvider({ children }: { children: React.Rea
             removeNotification(incoming.id);
           }
         });
+        // Pushes sent while disconnected (e.g. an invite while the phone slept) are lost, so
+        // resync on every (re)connect.
+        refresh();
       },
     });
 
     client.activate();
     stompClientRef.current = client;
+    const stopResume = onAppResume(() => { void probeOrReconnect(client); });
 
     return () => {
+      stopResume();
       stompClientRef.current?.deactivate();
       stompClientRef.current = null;
     };

@@ -8,7 +8,8 @@ import { useAlertsContext } from "./AlertsContext";
 import { useAuthenticationContext } from "./AuthenticationContext";
 import { useUserContext } from "./UserContext";
 import { createUpdateWaiter } from "../util/expectUpdate";
-import { handleStompError } from "../util/socketPing";
+import { onAppResume } from "../util/appResume";
+import { handleStompError, probeOrReconnect } from "../util/socketPing";
 
 interface RoomContextType {
   room: RoomResponse | null;
@@ -35,6 +36,8 @@ export function RoomContextProvider({ children }: { children: React.ReactNode })
   const [currentPlayer, setCurrentPlayer] = useState<RoomUserResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const stompClientRef = useRef<Client | null>(null);
+  // Unregisters the socket's resume probe; set alongside stompClientRef.
+  const stopResumeRef = useRef<(() => void) | null>(null);
   // One waiter per provider: every room push satisfies all pending expectations.
   const waiter = useRef(createUpdateWaiter());
 
@@ -91,6 +94,7 @@ export function RoomContextProvider({ children }: { children: React.ReactNode })
 
     client.activate();
     stompClientRef.current = client;
+    stopResumeRef.current = onAppResume(() => { void probeOrReconnect(client); });
   };
 
   useEffect(() => {
@@ -113,6 +117,8 @@ export function RoomContextProvider({ children }: { children: React.ReactNode })
     fetchData();
 
     return () => {
+      stopResumeRef.current?.();
+      stopResumeRef.current = null;
       stompClientRef.current?.deactivate();
       // Drop pending fallbacks so a left room isn't re-fetched after the fact.
       roomWaiter.notify();
