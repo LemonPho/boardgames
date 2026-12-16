@@ -2,12 +2,13 @@ package com.motomutterers.boardgames.config;
 
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -23,6 +24,18 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     // Same property and binding as SecurityConfig's REST CORS origins, so the socket
     // accepts exactly the sites the REST API does (localhost in dev, the public host in prod).
     private final List<String> allowedOrigins;
+
+    // Spring's own broker scheduler (the messageBrokerTaskScheduler bean that
+    // @EnableWebSocketMessageBroker registers), used for heartbeats. Injected lazily through
+    // a setter, as the Spring docs recommend: defining our own scheduler @Bean here made it
+    // an executor bean that JPA bootstrap picks up, which required this config (and its
+    // interceptor -> UserRepository -> JPA) to exist first: a startup dependency cycle.
+    private TaskScheduler messageBrokerTaskScheduler;
+
+    @Autowired
+    public void setMessageBrokerTaskScheduler(@Lazy TaskScheduler messageBrokerTaskScheduler) {
+        this.messageBrokerTaskScheduler = messageBrokerTaskScheduler;
+    }
 
     public WebSocketConfig(
         WebSocketAuthInterceptor webSocketAuthInterceptor,
@@ -40,17 +53,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // one it advertises 0,0 and the client's heartbeat settings have no effect.
         config.enableSimpleBroker("/topic")
             .setHeartbeatValue(new long[]{HEARTBEAT_MS, HEARTBEAT_MS})
-            .setTaskScheduler(heartbeatScheduler());
+            .setTaskScheduler(messageBrokerTaskScheduler);
         config.setApplicationDestinationPrefixes("/app");
-    }
-
-    @Bean
-    public ThreadPoolTaskScheduler heartbeatScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("ws-heartbeat-");
-        scheduler.initialize();
-        return scheduler;
     }
 
     @Override

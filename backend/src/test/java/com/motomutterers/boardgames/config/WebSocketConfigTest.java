@@ -1,6 +1,7 @@
 package com.motomutterers.boardgames.config;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
@@ -14,7 +15,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRegistration;
 
@@ -26,6 +26,8 @@ class WebSocketConfigTest {
 
     @Test
     void brokerSendsHeartbeatsWithScheduler() {
+        TaskScheduler brokerScheduler = mock(TaskScheduler.class);
+        config.setMessageBrokerTaskScheduler(brokerScheduler);
         MessageBrokerRegistry registry = mock(MessageBrokerRegistry.class);
         SimpleBrokerRegistration broker = mock(SimpleBrokerRegistration.class, RETURNS_SELF);
         when(registry.enableSimpleBroker("/topic")).thenReturn(broker);
@@ -36,9 +38,11 @@ class WebSocketConfigTest {
         verify(broker).setHeartbeatValue(heartbeat.capture());
         assertArrayEquals(new long[]{10000, 10000}, heartbeat.getValue());
 
+        // Uses Spring's broker scheduler rather than creating its own scheduler bean (which
+        // caused a startup dependency cycle with JPA).
         ArgumentCaptor<TaskScheduler> scheduler = ArgumentCaptor.forClass(TaskScheduler.class);
         verify(broker).setTaskScheduler(scheduler.capture());
-        ((ThreadPoolTaskScheduler) scheduler.getValue()).shutdown();
+        assertSame(brokerScheduler, scheduler.getValue());
 
         verify(registry).setApplicationDestinationPrefixes("/app");
     }
